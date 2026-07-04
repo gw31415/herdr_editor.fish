@@ -31,15 +31,33 @@ function __herdr_editor_edit --description 'Compose text in $EDITOR, send it to 
     end
 
     set -l tmp (mktemp -t herdr_editor.XXXXXX)
+    if test -z "$tmp" -o ! -f "$tmp"
+        echo "__herdr_editor_edit: mktemp failed" >&2
+        if test -n "$self"
+            $hgr pane close "$self" >/dev/null 2>&1
+        end
+        return 1
+    end
+
+    # `-n` disables swap files and `--` separates flags from the file path; both
+    # are vim/nvim-compatible and other editors still receive the file last.
     command $EDITOR -n -- $tmp
     set -l editor_status $status
 
     if test $editor_status -eq 0
         set -l content (cat -- $tmp | string collect)
         if test -n "$content"
+            # Wrap in a bracketed paste so the target reads it verbatim.
             set -l bp (printf '\033[200~%s\033[201~' "$content")
             $hgr pane send-text "$target" "$bp" >/dev/null 2>&1
         end
+    else if test -n "$self"
+        # The editor failed to launch or exited with an error before the user
+        # could compose anything. Surface it instead of closing silently --
+        # otherwise this looks exactly like "the panel just closes".
+        $hgr notification show herdr_editor \
+            --body "editor '$EDITOR' failed (status $editor_status)" \
+            --sound request >/dev/null 2>&1
     end
 
     rm -f -- $tmp
